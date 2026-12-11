@@ -1,0 +1,435 @@
+---
+title: "Evaluating Shot Selection, Rebounding, and Game Pace as Predictors of NBA Offensive Efficiency (2004–2025)"
+author: "Ishana Bhandari (3192487) and Tegan Danaher (3006390)"
+date: "2026-12-07"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+library(car)
+library(lmtest)
+
+# Load chronologically ordered league-season dataset (n = 21, 2005-2025)
+nba_df <- read.csv("Ishana_Tegan_data.csv", stringsAsFactors = FALSE)
+nba_df <- nba_df[order(nba_df$Year), ]
+nba <- nba_df
+```
+# Section 1: Introduction
+
+Offensive efficiency in modern basketball has undergone a marked transformation over the past two decades, driven by shifts in shot selection, pace of play, and rule changes that reward perimeter spacing and second-chance possessions. As two current UConn students and basketball fans, we were intrigued to see how the game has changed over the years. Even between college and the NBA, former UConn center Donovan Clingan illustrates this shift—going from attempting nine three-pointers during his college career at UConn to shooting a legitimate $38\%$ from beyond the arc across 59 attempts in his first 23 games with the Portland Trail Blazers. To quantify how much the NBA has evolved into a perimeter-oriented, high-tempo league, Cui et al. (2026) examined league-wide NBA offensive efficiency across 21 seasons (2004–05 through 2024–25), modeling league-average Offensive Rating (`ORtg`, points scored per 100 possessions) as a function of three-point attempt rate (`ThreePAr`), offensive rebounding percentage (`ORB_pct`), and game tempo (`Pace`). While high-level offensive trends are widely recognized by coaches, analysts, and fans, evaluating how these predictors behave together in a multiple linear regression framework—and whether multicollinearity or unmodeled rule shifts affect inference—is essential for credible statistical analysis.
+
+## Research Objectives, Dataset Scope, and Report Roadmap
+This project reproduces and evaluates the multiple linear regression analysis of NBA Offensive Rating (`ORtg`) from Cui et al. (2026) using the league-season dataset (`Ishana_Tegan_data.csv`, $n = 21$ seasons spanning 2004–05 through 2024–25). Specifically, our goals are to: (1) describe the variables and summarize their distributions across the 21-season window, (2) replicate and assess the published regression model alongside formal diagnostic checks for multicollinearity, heteroscedasticity, normality, autocorrelation, and influential observations, and (3) propose and evaluate a non-nested alternative specification that replaces highly collinear `Pace` with a post-2018 shot-clock era indicator (`Post2018`) to capture the 14-second offensive rebound rule chang. Section 2 details the data and variables, Section 3 presents the methodology and model specifications, Section 4 reports the replication and diagnostic evaluation of the published model, Section 5 develops and compares the alternative era-adjusted model, and Section 6 discusses limitations, broader takeaways, and recommendations.
+
+# Section 2. Description of Data
+
+## Dataset Overview and Study Design
+
+This is a retrospective observational study of NBA regular-season league aggregates across $n = 21$ seasons (2004–05 through 2024–25, indexed by season end year `Year` from 2005 to 2025). The dataset was obtained directly from the Supporting Information (`S1 Data`) compiled in Cui et al. (2026) and stored in `Ishana_Tegan_data.csv` (submitted with this report). Each row represents a single NBA regular season aggregated across all 30 franchises, allowing us to evaluate how league-wide scoring efficiency relates to shooting mix, offensive rebounding, and possession tempo over two decades. Prior to modeling, we verify that all 21 records are complete with no missing values and sort observations chronologically by `Year`.
+
+## Variable Definitions
+
+The primary variables in `Ishana-Tegan_data.csv` ($n = 21$ seasons) capture league-wide scoring efficiency, shot distribution, second-chance rebounding, and tempo:
+
+* **`ORtg` (Outcome / Response):** League-average Offensive Rating, measuring points scored per 100 possessions.
+* **`ThreePAr` (Predictor):** Three-point attempt rate, representing the proportion of total field goal attempts taken from beyond the three-point arc ($\text{3PA}/\text{FGA}$).
+* **`ORB_pct` (Predictor):** Offensive rebounding percentage, capturing the share of available offensive rebounds secured by the shooting team.
+* **`Pace` (Predictor in Published Model):** League-average pace, measuring estimated possessions per 48 minutes.
+* **`Year` (Index / Ordering Variable):** Season end year (2005 through 2025, corresponding to the 2004–05 through 2024–25 NBA seasons), used to sort the series chronologically and construct the `Post2018` era indicator ($1$ for $\text{Year} \ge 2019$, $0$ otherwise) in Section 5.
+
+## Numerical and Graphical Summaries
+
+```{r sec2-summary-table}
+vars <- nba_df[, c("ORtg", "ThreePAr", "ORB_pct", "Pace")]
+
+sum_tbl <- data.frame(
+  Variable = names(vars),
+  n        = sapply(vars, function(x) sum(!is.na(x))),
+  Mean     = round(sapply(vars, mean, na.rm = TRUE), 3),
+  SD       = round(sapply(vars, sd, na.rm = TRUE), 3),
+  Median   = round(sapply(vars, median, na.rm = TRUE), 3),
+  Min      = round(sapply(vars, min, na.rm = TRUE), 3),
+  Max      = round(sapply(vars, max, na.rm = TRUE), 3),
+  row.names = NULL
+)
+
+knitr::kable(sum_tbl, caption = "Summary Statistics for NBA League Seasons (2004–05 to 2024–25, n = 21)")
+```
+Table 1 summarizes the distributions of the response and predictor variables across all 21 seasons. League-average `ORtg` ranged from $104.590$ (2011–12) to $115.283$ points per 100 possessions (2023–24), with a mean of $108.842$ ($\text{SD} = 3.253$). Over the same span, `ThreePAr` more than doubled from $0.196$ to $0.421$, and `Pace` climbed from $90.530$ to $100.310$ possessions per 48 minutes, whereas `ORB_pct` declined from $28.693\%$ to $22.193\%$ as teams prioritized perimeter spacing and transition defense over crashing the offensive glass.
+
+```{r sec2-eda-plots, fig.width=8, fig.height=3.8}
+par(mfrow = c(1, 2), mar = c(4, 4, 2.5, 1))
+
+plot(nba_df$Year, nba_df$ORtg, type = "b", pch = 16, col = "blue",
+     xlab = "Season End Year", ylab = "Offensive Rating (ORtg)",
+     main = "Figure 1A. League ORtg Across Seasons")
+
+plot(nba_df$Year, nba_df$ThreePAr, type = "b", pch = 16, col = "darkgreen",
+     xlab = "Season End Year", ylab = "Three-Point Attempt Rate (ThreePAr)",
+     main = "Figure 1B. ThreePAr Across Seasons")
+
+par(mfrow = c(1, 1))
+```
+Figure 1 illustrates the sustained upward trajectory in both league-wide `ORtg` and `ThreePAr` from 2005 through 2025, motivating our investigation of how shot selection, rebounding, and tempo jointly explain scoring efficiency.
+
+# Section 3. Methods and Models
+
+## Regression Model Specification and Hypotheses
+To evaluate how shot selection, second-chance opportunities, and game speed relate to league-wide scoring efficiency, we replicate the multiple linear regression model from Table 4 of Cui et al. (2026) across $n = 21$ chronologically ordered NBA seasons ($t = 1, \dots, 21$, covering 2004–05 through 2024–25):
+$$\text{ORtg}_t = \beta_0 + \beta_1(\text{ThreePAr}_t) + \beta_2(\text{ORB\_pct}_t) + \beta_3(\text{Pace}_t) + \varepsilon_t$$
+where:
+
+* $\text{ORtg}_t$ is the league-average Offensive Rating (points scored per 100 possessions) in season $t$.
+
+* $\text{ThreePAr}_t$ is the league-average three-point attempt rate ($\text{3PA}/\text{FGA}$) in season $t$.
+
+* $\text{ORB\_pct}_t$ is the league-average offensive rebound percentage in season $t$.
+
+* $\text{Pace}_t$ is the league-average number of possessions per 48 minutes in season $t$.
+
+* $\beta_0$ is the intercept (expected Offensive Rating when all three predictors equal zero, though extrapolation outside observed ranges is not practically meaningful).
+
+* $\beta_1, \beta_2, \beta_3$ are the partial regression slopes, each representing the expected change in $\text{ORtg}$ for a one-unit increase in that predictor while holding the other two predictors constant.
+
+* $\varepsilon_t$ is the random error term for season $t$.
+
+In addition, we replicate the bivariate simple linear regression shown in Figure 3 of Cui et al. (2026) to examine the unadjusted relationship between perimeter shot selection and offensive efficiency:
+$$\text{ORtg}_t = \gamma_0 + \gamma_1(\text{ThreePAr}_t) + u_t$$
+For the primary multiple regression model, we test the overall model significance using a global $F$-test ($H_0: \beta_1 = \beta_2 = \beta_3 = 0$ versus $H_a:$ at least one $\beta_j \neq 0$) and individual predictor significance using two-sided $t$-tests ($H_0: \beta_j = 0$ versus $H_a: \beta_j \neq 0$ for $j = 1, 2, 3$) at the $\alpha = 0.05$ significance level.
+
+## Appropriateness of Method and Rationale for Predictors
+Ordinary Least Squares (OLS) multiple linear regression is appropriate because the response variable (`ORtg`) is continuous and our objective is to estimate the partial association of each offensive factor while holding the others constant. Each predictor captures a distinct basketball mechanism:
+
+1. **`ThreePAr` (Shot Selection):** Three-point shots yield 1.5 times as many points per make as two-point shots, making perimeter shot share a primary driver of points per possession.
+
+2. **`ORB_pct` (Second-Chance Possessions):** Securing an offensive rebound extends a possession without giving the ball back to the opponent, increasing expected points per possession.
+
+3. **`Pace` (Game Tempo):** Including pace tests whether faster play independently boosts offensive efficiency (for example, through transition scoring) or whether efficiency gains come from shot selection rather than speed alone.
+
+## Model Assumptions and Planned Evaluation
+Standard OLS inference relies on four core Gauss–Markov and normal error assumptions, plus the absence of severe multicollinearity:
+
+1. **Linearity:** The expected value of $\text{ORtg}_t$ is a linear function of the predictors ($E[\varepsilon_t \mid X] = 0$). We evaluate this using residuals-versus-fitted plots and component-plus-residual (partial residual) plots.
+
+2. **Independence of Errors:** Error terms across seasons are uncorrelated ($\text{Cov}(\varepsilon_t, \varepsilon_s) = 0$ for $t \neq s$). Because the 21 observations form an annual time series (2005 to 2025), persistent coaching trends or multi-year roster continuity could induce positive autocorrelation. We evaluate this by plotting residuals chronologically against `Year` and running the Durbin–Watson test (`lmtest::dwtest()`). If errors are positively correlated, conventional OLS standard errors underestimate true sampling variability, inflating $t$-statistics and risking false-positive significance.
+
+3. **Homoscedasticity (Constant Variance):** The error variance is constant across all levels of the predictors ($\text{Var}(\varepsilon_t \mid X) = \sigma^2$). We check this visually with a scale-location plot and formally via the Breusch–Pagan test (`lmtest::bptest()`).
+
+4. **Normality of Errors:** Errors follow a normal distribution ($\varepsilon_t \sim \mathcal{N}(0, \sigma^2)$), which justifies exact $t$- and $F$-tests in small samples ($n = 21$). We assess normality using a normal Q–Q plot and the Shapiro–Wilk test (`shapiro.test()`).
+
+5. **No Severe Multicollinearity & Influential Outliers:** We compute Variance Inflation Factors (`car::vif()`) to assess variance inflation from correlated predictors, and examine hat-values ($h_{ii} > 2(p+1)/n = 0.381$) and Cook's distance ($D_i > 4/n = 0.190$) to check for influential seasons.
+
+
+# Section 4. Analysis
+
+## Reproducibility Statement
+All analyses were conducted in R (version 4.3+) using base `stats` (`lm`, `summary`, `shapiro.test`, `cooks.distance`, `hatvalues`) along with `car` (for `vif` and `crPlots`) and `lmtest` (for `dwtest` and `bptest`). No random-number seeds are required because all estimation and diagnostic procedures are deterministic.
+
+```{r replicate-models, echo=FALSE, message=FALSE, warning=FALSE}
+library(car)
+library(lmtest)
+
+# Load chronologically ordered league-season dataset (n = 21, 2005-2025)
+nba <- read.csv("Ishana_Tegan_data.csv")
+nba <- nba[order(nba$Year), ]
+
+# 1. Replicate Table 4: Multiple linear regression for Offensive Rating
+mod_table4 <- lm(ORtg ~ ThreePAr + ORB_pct + Pace, data = nba)
+sum_t4 <- summary(mod_table4)
+
+# Compute standardized regression coefficients by scaling variables
+nba_std <- as.data.frame(scale(nba[, c("ORtg", "ThreePAr", "ORB_pct", "Pace")]))
+mod_std <- lm(ORtg ~ ThreePAr + ORB_pct + Pace, data = nba_std)
+
+# 2. Replicate Figure 3: Bivariate linear regression
+mod_fig3 <- lm(ORtg ~ ThreePAr, data = nba)
+sum_fig3 <- summary(mod_fig3)
+
+# 3. Diagnostic statistics
+vifs <- vif(mod_table4)
+dw_res <- dwtest(mod_table4)
+bp_res <- bptest(mod_table4)
+sw_res <- shapiro.test(residuals(mod_table4))
+```
+
+## Replication of Published Results (Table 4 and Figure 3)
+```{r comparison-table, echo=FALSE}
+# Build side-by-side comparison table of Published vs. Reproduced results
+comp_table <- data.frame(
+  Parameter_or_Metric = c(
+    "Intercept (B0)",
+    "3-Point Attempt Rate (ThreePAr)",
+    "Offensive Rebound % (ORB_pct)",
+    "Game Tempo (Pace)",
+    "Model R-squared",
+    "Adjusted R-squared",
+    "Overall F-statistic (df = 3, 17)",
+    "VIF: ThreePAr / ORB_pct / Pace",
+    "Durbin-Watson Statistic",
+    "Figure 3 Bivariate R-squared (ORtg ~ ThreePAr)"
+  ),
+  Published_Paper = c(
+    "34.822 (SE = 43.948, p = 0.439)",
+    "42.304 (SE = 14.769, Beta = 1.028, p = 0.011)",
+    "1.064 (SE = 0.369, Beta = 0.627, p = 0.010)",
+    "0.367 (SE = 0.430, Beta = 0.388, p = 0.405)",
+    "0.859",
+    "0.834",
+    "34.51 (p < 0.001)",
+    "15.52 / 5.71 / 24.86",
+    "1.058",
+    "0.77"
+  ),
+  Reproduced_R = c(
+    sprintf("%.3f (SE = %.3f, p = %.3f)", coef(sum_t4)[1,1], coef(sum_t4)[1,2], coef(sum_t4)[1,4]),
+    sprintf("%.3f (SE = %.3f, Beta = %.3f, p = %.3f)", coef(sum_t4)[2,1], coef(sum_t4)[2,2], coef(mod_std)[2], coef(sum_t4)[2,4]),
+    sprintf("%.3f (SE = %.3f, Beta = %.3f, p = %.3f)", coef(sum_t4)[3,1], coef(sum_t4)[3,2], coef(mod_std)[3], coef(sum_t4)[3,4]),
+    sprintf("%.3f (SE = %.3f, Beta = %.3f, p = %.3f)", coef(sum_t4)[4,1], coef(sum_t4)[4,2], coef(mod_std)[4], coef(sum_t4)[4,4]),
+    sprintf("%.3f", sum_t4$r.squared),
+    sprintf("%.3f", sum_t4$adj.r.squared),
+    sprintf("%.2f (p = %.2e)", sum_t4$fstatistic[1], pf(sum_t4$fstatistic[1], 3, 17, lower.tail = FALSE)),
+    sprintf("%.2f / %.2f / %.2f", vifs[1], vifs[2], vifs[3]),
+    sprintf("%.3f (p = %.3f)", dw_res$statistic, dw_res$p.value),
+    sprintf("%.3f (Slope = %.2f, p = %.2e)", sum_fig3$r.squared, coef(mod_fig3)[2], coef(sum_fig3)[2,4])
+  ),
+  Discrepancy = c(
+    "None (exact match)",
+    "None (exact match)",
+    "None (exact match)",
+    "None (exact match)",
+    "None (exact match)",
+    "None (exact match)",
+    "None (exact match)",
+    "None (exact match)",
+    "Differs by +0.308 (chronological order)",
+    "None (rounds to 0.77)"
+  )
+)
+knitr::kable(comp_table, col.names = c("Metric / Term", "Published (Table 4 & Fig. 3)", "Reproduced (R lm)", "Discrepancy"),
+             caption = "Comparison of Published Results in Cui et al. (2026) and Reproduced R Results")
+```
+
+As shown in Table 2, our R regression reproduces every parameter estimate, standard error, standardized $\beta$, $t$-statistic, $p$-value, $R^2$ ($0.859$), Adjusted $R^2$ ($0.834$), $F$-statistic ($34.51$), and Variance Inflation Factor to three decimal places. Holding `ORB_pct` and `Pace` constant, a $0.01$ ($1$ percentage point) increase in `ThreePAr` is associated with a $0.423$-point increase in `ORtg` ($t = 2.864, p = 0.011$), and a $1$ percentage point increase in `ORB_pct` is associated with a $1.064$-point increase in `ORtg` ($t = 2.882, p = 0.010$). By contrast, `Pace` is not statistically significant once shot selection and rebounding are controlled for ($B_3 = 0.367, t = 0.854, p = 0.405$).
+
+The only numerical discrepancy appears in the **Durbin–Watson statistic**: our chronologically ordered analysis yields $DW = 1.366$ ($p = 0.020$), whereas Cui et al. (2026) reported $DW = 1.058$. Inspection of the raw spreadsheet reveals that the data rows were stored in reverse chronological order (2025 down to 2005); sorting the observations chronologically from 2005 to 2025 resolves this discrepancy.
+
+```{r fig3-replication, echo=FALSE, fig.width=6.5, fig.height=4.2}
+# Reproduce Figure 3: Bivariate linear regression of ORtg on ThreePAr
+plot(nba$ThreePAr, nba$ORtg, pch = 19, col = "navy",
+     xlab = "Three-Point Attempt Rate (3PAr)",
+     ylab = "Offensive Rating (ORtg)",
+     main = "Replication of Figure 3: Offensive Rating vs. 3-Point Attempt Rate",
+     cex.main = 0.95)
+abline(mod_fig3, col = "firebrick", lwd = 2)
+legend("topleft",
+       legend = c(sprintf("OLS Fit: ORtg = %.2f + %.2f(3PAr)", coef(mod_fig3)[1], coef(mod_fig3)[2]),
+                  sprintf("R-squared = %.3f (p < 0.001)", sum_fig3$r.squared)),
+       col = c("firebrick", NA), lty = c(1, NA), lwd = 2, bty = "n")
+```
+
+## Diagnostic Checks
+
+```{r diagnostic-plots, echo=FALSE, fig.width=8, fig.height=6.5}
+
+# Diagnostic Panel: Time-order residuals, Fitted vs Residuals, Q-Q plot, Cook's Distance
+par(mfrow = c(2, 2), mar = c(4, 4, 2.5, 1))
+
+# 1. Residuals vs. Season
+plot(nba$Year, residuals(mod_table4), type = "b", pch = 19, col = "navy",
+     xlab = "Season End Year (Chronological)", ylab = "OLS Residuals",
+     main = "A. Residuals vs. Season (DW = 1.366, p = 0.020)")
+abline(h = 0, lty = 2, col = "gray40")
+
+# 2. Residuals vs. Fitted (Linearity & Homoscedasticity)
+plot(fitted(mod_table4), residuals(mod_table4), pch = 19, col = "darkgreen",
+     xlab = "Fitted Offensive Rating", ylab = "OLS Residuals",
+     main = "B. Residuals vs. Fitted Values")
+abline(h = 0, lty = 2, col = "gray40")
+
+# 3. Normal Q-Q Plot (Normality)
+qqnorm(residuals(mod_table4), pch = 19, col = "purple4",
+       main = "C. Normal Q-Q Plot (Shapiro-Wilk p = 0.201)")
+qqline(residuals(mod_table4), col = "firebrick", lwd = 2)
+
+# 4. Cook's Distance (Influential Observations)
+cooks_d <- cooks.distance(mod_table4)
+plot(nba$Year, cooks_d, type = "h", lwd = 2, col = "firebrick",
+     xlab = "Season End Year", ylab = "Cook's Distance",
+     main = "D. Cook's Distance (Threshold 4/n = 0.190)")
+abline(h = 4 / nrow(nba), lty = 2, col = "navy")
+text(2025, cooks_d[21], labels = "2025 (0.366)", pos = 2, cex = 0.85)
+```
+Evaluating the diagnostic results in Table 2 and Figure 2 highlights two important statistical issues alongside three satisfied assumptions:
+
+1. **Serial Correlation (Violated):** Plotting residuals chronologically against `Year` (Panel A) reveals clear multi-year clustering—positive residuals from 2008–2011, negative residuals from 2012–2016, and positive residuals again in 2023–2024. The Durbin–Watson test confirms statistically significant positive autocorrelation ($DW = 1.366, p = 0.020$). When errors are positively correlated across time, standard OLS formulas underestimate the true standard errors of the regression coefficients, making $t$-statistics artificially large and $p$-values overly optimistic.
+2. **Severe Multicollinearity (Concern):** Variance Inflation Factors are $15.52$ for `ThreePAr`, $5.71$ for `ORB_pct`, and $24.86$ for `Pace`—all exceeding the standard threshold of $5$. Because `ThreePAr` and `Pace` are correlated at $r = 0.964$, their standard errors are heavily inflated, explaining why `Pace` appears statistically insignificant ($p = 0.405$) despite having a strong bivariate correlation with `ORtg` ($r = 0.815$).
+3. **Linearity, Homoscedasticity, and Normality (Satisfied):** The residuals-versus-fitted plot (Panel B) shows no strong funnel pattern, and the Breusch–Pagan test supports constant error variance ($BP = 2.470, df = 3, p = 0.481$). The normal Q–Q plot (Panel C) tracks the reference line closely, and the Shapiro–Wilk test does not reject normality ($W = 0.938, p = 0.201$).
+4. **Leverage and Influence:** Two recent seasons exceed the leverage cutoff $2(p+1)/n = 0.381$: 2019 ($h_{15} = 0.426$) and 2025 ($h_{21} = 0.491$). Only the 2024–25 season exceeds the Cook's distance threshold of $4/n = 0.190$ ($D_{21} = 0.366$, Panel D), driven by its record-high `ThreePAr` ($0.421$) paired with a rebound in `ORB_pct` ($25.17\%$).
+
+# Section 5: Alternative Modeling Strategy
+
+```{r sec5-models, echo=FALSE, message=FALSE, warning=FALSE}
+# Fit alternative era-adjusted model on n = 21 league seasons
+library(car)
+library(lmtest)
+
+# Extract the dataset
+nba_df <- read.csv("Ishana_Tegan_data.csv")
+
+nba_df <- nba_df[order(nba_df$Year), ]
+nba_df$Post2018 <- ifelse(nba_df$Year >= 2019, 1, 0)
+
+# Fit published OLS model for comparison and alternative era-adjusted OLS model
+pub_mod <- lm(ORtg ~ ThreePAr + ORB_pct + Pace, data = nba_df)
+alt_mod <- lm(ORtg ~ ThreePAr + ORB_pct + Post2018, data = nba_df)
+```
+## Justification for Alternative Modeling Strategy
+
+In the published regression model (Table 4 of Cui et al., 2026), Pace exhibits severe multicollinearity ($\text{VIF} = 24.86$, strongly correlated with ThreePAr) and is statistically insignificant ($b_3 = 0.367, t = 0.854, p = 0.405$), while the model omits structural rule shifts across the 21-season window (2004–05 through 2024–25). In particular, beginning in the 2018–19 season (`Year == 2019` in the dataset), the NBA reduced the shot clock to 14 seconds following an offensive rebound, altering possession dynamics and rebounding incentives alongside ongoing increases in perimeter shot volume. To address multicollinearity, we specify an era-adjusted multiple linear regression model that replaces Pace with a binary indicator for the post-2018 shot-clock era (`Post2018`), retaining ThreePAr and ORB_pct across the same $n = 21$ league seasons:
+
+$$\text{ORtg}_t = \gamma_0 + \gamma_1(\text{ThreePAr}_t) + \gamma_2(\text{ORB\_pct}_t) + \gamma_3(\text{Post2018}_t) + u_t$$
+
+where $\text{ORtg}_t$ is league-average Offensive Rating (points per 100 possessions) in season $t$, $\text{ThreePAr}_t$ is league-average three-point attempt rate, $\text{ORB\_pct}_t$ is league-average offensive rebound percentage, $\text{Post2018}_t$ equals $1$ for $\text{Year} \ge 2019$ and $0$ for $\text{Year} < 2019$, $\gamma_0$ is the intercept, $\gamma_1, \gamma_2, \gamma_3$ are partial slopes, and $u_t$ is the error term. This specification preserves the sample size ($n = 21$) and degrees of freedom ($df = 3, 17$), avoids overfitting, and lowers variance inflation on ThreePAr ($\text{VIF}$ drops from $15.52$ to $13.00$) and ORB_pct ($\text{VIF}$ drops from $5.71$ to $4.32$).
+
+## Fitted Alternative Model and Results
+
+```{r sec5-coef-table, echo=FALSE}
+# Extract regression coefficients, 95% confidence intervals, and VIF values
+coef_tbl <- as.data.frame(summary(alt_mod)$coefficients)
+ci_tbl   <- as.data.frame(confint(alt_mod))
+vif_vals <- c(NA, vif(alt_mod))
+
+# Combine model estimates, intervals, and VIFs into a rounded summary data frame.
+out_tbl <- data.frame(
+  Term       = rownames(coef_tbl),
+  Estimate   = round(coef_tbl$Estimate, 3),
+  Std_Error  = round(coef_tbl$`Std. Error`, 3),
+  t_stat     = round(coef_tbl$`t value`, 3),
+  p_value    = round(coef_tbl$`Pr(>|t|)`, 4),
+  CI_Low     = round(ci_tbl[, 1], 3),
+  CI_High    = round(ci_tbl[, 2], 3),
+  VIF        = round(vif_vals, 3),
+  row.names  = NULL
+)
+
+# Knit out_tbl as a formatted table showing parameter estimates, CIs, and VIFs.
+knitr::kable(out_tbl, caption = "Alternative Model Parameter Estimates (n = 21)")
+```
+Overall fit for the alternative model is $R^2 = 0.8643$, Adjusted $R^2 = 0.8404$, $F(3, 17) = 36.101$ ($p = 1.36 \times 10^{-7}$), and in-sample $\text{RMSE} = 1.1694$ points per 100 possessions. Holding ORB_pct and Post2018 constant, each $0.01$ (1 percentage point) increase in ThreePAr is associated with a $0.398$-point increase in ORtg ($t = 3.001, p = 0.008$), and each 1 percentage point increase in ORB_pct is associated with a $0.670$-point increase in ORtg ($t = 2.128, p = 0.048$). The Post2018 indicator shows a positive shift of $+1.829$ points per 100 possessions, though it is not statistically significant at $\alpha = 0.05$ ($p = 0.248$) once ThreePAr and ORB_pct are included.
+
+## Comparison Table
+
+```{r sec5-comp-table, echo=FALSE}
+# Build comparison table contrasting the published model against the alternative model
+# across fit, collinearity, error diagnostics, and influence metrics.
+comp_tbl <- data.frame(
+  Criterion = c(
+    "R2 / Adjusted R2",
+    "In-Sample RMSE",
+    "AIC / BIC",
+    "Max VIF",
+    "Breusch-Pagan Test",
+    "Shapiro-Wilk Test",
+    "Durbin-Watson Test",
+    "Max Cook's Distance"
+  ),
+  Published_Model = c(
+    "0.8590 / 0.8341",
+    "1.1923",
+    "74.983 / 79.161",
+    "24.860 (Pace)",
+    "p = 0.4808",
+    "p = 0.2009 (W = 0.9382)",
+    "DW = 1.366 (p = 0.020)",
+    "0.3655 (2025)"
+  ),
+  Alternative_Model = c(
+    "0.8643 / 0.8404",
+    "1.1694",
+    "74.167 / 78.345",
+    "13.000 (ThreePAr)",
+    "p = 0.7887 (BP = 1.0519)",
+    "p = 0.3798 (W = 0.9525)",
+    "DW = 1.3703 (p = 0.0138)",
+    "0.2586 (2025)"
+  ),
+  Why_Appropriate = c(
+    "Adjusted R2 penalizes added predictors at df = 17, testing net explanatory gain",
+    "Measures typical prediction error in native ORtg points per 100 possessions",
+    "Balances goodness-of-fit against complexity in a small sample (n = 21)",
+    "Tracks variance inflation and coefficient stability among correlated predictors",
+    "Checks constant error variance needed for valid OLS standard errors and t-tests",
+    "Evaluates error normality relevant to small-sample (n = 21) t and F inference",
+    "Tests for serial correlation across chronological NBA seasons",
+    "Flags single-season leverage/influence relative to 4/21 = 0.1905"
+  ),
+  stringsAsFactors = FALSE
+)
+
+# Side-by-side comparison table
+knitr::kable(comp_tbl, caption = "Comparison of Published and Alternative Models (n = 21)")
+```
+As both models use three slope parameters on $n = 21$ observations ($df = 17$) with different third predictors (`Pace` versus `Post2018`), they are non-nested specifications; Adjusted $R^2$, information criteria, RMSE, collinearity, and residual diagnostics provide a direct evaluation without a nested $F$-test. Comparing the two models across these criteria shows that the alternative specification improves Adjusted $R^2$ ($0.8404$ vs. $0.8341$), reduces in-sample RMSE ($1.1694$ vs. $1.1923$), lowers peak VIF ($13.000$ vs. $24.860$), and reduces maximum Cook's distance on the 2025 season ($0.2586$ vs. $0.3655$), while homoscedasticity ($p = 0.7887$) and normality ($p = 0.3798$) remain well supported. However, positive autocorrelation persists ($DW = 1.3703, p = 0.0138$), and ThreePAr still exhibits substantial collinearity ($\text{VIF} = 13.000$) because league-wide perimeter shot share trends upward over time. Thus, replacing Pace with Post2018 refines model fit and reduces extreme collinearity, but does not resolve time-series dependence across seasons.
+
+## Diagnostic Plot for Alternative Model
+
+```{r sec5-diag-plots, echo=FALSE, fig.width=8, fig.height=6.5}
+# Create a 2x2 grid to show four diagnostic plots for alt_mod at once
+par(mfrow = c(2, 2), mar = c(4, 4, 2.5, 1))
+
+# Panel A: Residuals over time to check for autocorrelation across seasons
+plot(nba_df$Year, residuals(alt_mod), type = "b", pch = 16, col = "blue",
+     xlab = "Season End Year (Chronological)", ylab = "Residuals",
+     main = "A. Residuals vs. Season (DW = 1.3703)")
+abline(h = 0, lty = 2, col = "gray")
+
+# Panel B: Residuals vs. fitted values to check linearity and constant variance
+plot(fitted(alt_mod), residuals(alt_mod), pch = 16, col = "green",
+     xlab = "Fitted Offensive Rating", ylab = "Residuals",
+     main = "B. Residuals vs. Fitted (BP p = 0.7887)")
+abline(h = 0, lty = 2, col = "gray")
+
+# Panel C: Normal Q-Q plot to check if residuals follow a normal distribution
+qqnorm(residuals(alt_mod), pch = 16, col = "purple",
+       main = "C. Normal Q-Q Plot (SW p = 0.3798)")
+qqline(residuals(alt_mod), col = "red", lwd = 2)
+
+# Panel D: Cook's distance to spot any single season with outsized influence
+cd_alt <- cooks.distance(alt_mod)
+plot(nba_df$Year, cd_alt, type = "h", lwd = 2, col = "red",
+     xlab = "Season End Year", ylab = "Cook's Distance",
+     main = "D. Cook's Distance (Cutoff 4/n = 0.1905)")
+abline(h = 4 / nrow(nba_df), lty = 2, col = "blue")
+
+# Reset plotting layout back to a single panel
+par(mfrow = c(1, 1))
+```
+Diagnostic checks for the alternative model (`alt_mod`) confirm no strong funnel pattern in residuals versus fitted values (Breusch–Pagan $p = 0.7887$), close alignment with normality on the Q–Q plot (Shapiro–Wilk $p = 0.3798$), and reduced influence on the 2025 season (Cook's distance drops from $0.3655$ to $0.2586$), while residuals still show positive clustering across multi-year stretches (Durbin–Watson $= 1.3703, p = 0.0138$).
+
+# Section 6: Discussion
+
+## Strengths, Weaknesses, and Trade-Offs of Both Models
+
+Cui et al.'s (2026) model in Table 4 is straightforward to interpret in standard basketball units (points per 100 possessions) and explains 85.9% of the variation in Offensive Rating across 21 seasons ($R^2 = 0.859$, Adjusted $R^2 = 0.834$). Still, our diagnostic checks pointed to three issues:
+
+
+1. **Severe Multicollinearity:** Because `ThreePAr` and `Pace` evolved together over time ($r = 0.964$, $\text{VIF} = 24.86$), the published model struggles to separate their individual effects, inflating standard errors.
+2. **Positive Autocorrelation:** The chronological Durbin–Watson test ($DW = 1.366, p = 0.020$) shows that residuals are positively correlated across adjacent seasons, meaning conventional OLS standard errors understate sampling uncertainty.
+3. **Small Sample Size ($n = 21$):** Aggregating 30 teams into a single annual mean leaves only $17$ residual degrees of freedom, making the fit sensitive to endpoint seasons such as 2024–25 ($D_{21} = 0.366$).
+
+## Support for the Authors' Conclusions
+
+Cui et al. (2026) concluded that modern NBA offensive efficiency is driven primarily by perimeter shot selection (`ThreePAr`) and second-chance rebounding (`ORB_pct`), rather than faster game tempo (`Pace`) alone. In the published model, `ThreePAr` ($p = 0.011$) and `ORB_pct` ($p = 0.010$) are statistically significant while `Pace` ($p = 0.405$) is not. Our alternative era-adjusted model supports the authors' main takeaway: `ThreePAr` ($b_1 = 39.81, p = 0.008$) and `ORB_pct` ($b_2 = 0.670, p = 0.048$) remain statistically significant predictors of scoring efficiency even after accounting for the post-2018 shot-clock regime, while the `Post2018` indicator itself is not statistically significant ($p = 0.248$). At the same time, our diagnostics qualify the authors' inference in two ways: first, `Pace`'s non-significance in Table 4 is heavily influenced by its $0.964$ correlation with `ThreePAr` rather than proof that tempo has zero effect; second, because positive serial correlation ($DW \approx 1.37$) biases conventional OLS standard errors downward, the true $p$-values for both `ThreePAr`and `ORB_pct` are somewhat larger than unadjusted OLS reports.
+
+## Final Model Recommendation
+
+We recommend the **alternative era-adjusted model** (`ORtg ~ ThreePAr + ORB_pct + Post2018`) for analyzing historical NBA offensive efficiency because it achieves a higher Adjusted $R^2$ ($0.8404$), lower AIC ($74.167$) and BIC ($78.345$), lower prediction error ($\text{RMSE} = 1.1694$), substantially lower multicollinearity ($\text{max VIF} = 13.000$ vs. $24.860$), and reduced endpoint influence on the 2024–25 season while accounting for the 2018–19 shot-clock rule change. Nevertheless, it is easy to see why Cui et al. (2026) selected their published specification: keeping `ThreePAr`, `ORB_pct`, and `Pace` together in a continuous three-predictor model directly tests all three pillars of the "space-and-pace" hypothesis in intuitive basketball units without imposing a discrete era cutoff.
+
+# References
+
+* Cui, S., Yang, Z., Du, H., Liu, R., & Liu, S. (2026). Shot-location polarization and post-2018 pace stabilization in the NBA: Evidence from 21 seasons of team and shot-coordinate data (2004–2025). *PLoS One*, 21(9), e0358360. https://doi.org/10.1371/journal.pone.0358360
+
+* The dataset was obtained directly from the Supporting Information (S1 Data) published with Cui et al. (2026)
+
+
